@@ -2,9 +2,12 @@ name: Sync to Gitee
 
 on:
   push:
-    branches: ["**"]
-  tags:
-    - "**"
+    branches:
+      - main
+      - master
+  create:
+    tags:
+      - '**'
 
 jobs:
   sync:
