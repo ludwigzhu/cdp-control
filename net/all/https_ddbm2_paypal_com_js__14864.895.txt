@@ -1,1 +1,0 @@
-{"status":200,"cookie":"datadome=kgt_53Z4HBjMAx2xTcuhnn5Vnx555hiryA1Lropfxq0U~no2KdxjT9DPE5F9MmoyJvvCNyukTiQrCJh9o33L9o0yr26CD~uAvFMkv8LoNiMInlv~GQI2JF49LRKzzsBT; Max-Age=2592000; Domain=.paypal.com; Path=/; Secure; SameSite=Lax"}
