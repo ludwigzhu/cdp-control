@@ -5,21 +5,25 @@ on:
     branches:
       - main
       - master
-  create:
-    tags:
-      - '**'
 
 jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Mirror to Gitee
-        uses: Yikun/hub-mirror-action@master
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          src: github/ludwigzhu
-          dst: gitee/gigabind
-          dst_key: ${{ secrets.GITEE_SSH_PRIVATE_KEY }}
-          dst_token: ${{ secrets.GITEE_TOKEN }}
-          mappings: "cdp-control:cdp-control"
-          force_update: true
-          debug: true
+          fetch-depth: 0
+
+      - name: Set up SSH
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.GITEE_SSH_PRIVATE_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -t ed25519 gitee.com >> ~/.ssh/known_hosts
+
+      - name: Sync to Gitee
+        run: |
+          git remote add gitee "git@gitee.com:gigabind/cdp-control.git"
+          git push gitee --all --force
+          git push gitee --tags --force
