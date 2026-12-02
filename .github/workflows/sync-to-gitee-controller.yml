@@ -10,43 +10,53 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger Gitee import refresh via webhook payload
+      - name: Trigger Gitee import refresh
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
           GH_REPO: ${{ github.repository }}
           GH_REF: ${{ github.ref }}
           GH_SHA: ${{ github.sha }}
-          GH_PUSHER: ${{ github.actor }}
         run: |
-          PAYLOAD=$(jq -n \
-            --arg repo "$GH_REPO" \
-            --arg ref "$GH_REF" \
-            --arg after "$GH_SHA" \
-            --arg pusher "$GH_PUSHER" \
-            '{ref: $ref, after: $after, repository: {name: ($repo | split("/")[1]), full_name: $repo}, pusher: {name: $pusher}, head_commit: {id: $after, message: "sync from GitHub"}}')
+          set -euo pipefail
+
+          PAYLOAD=$(cat <<JSON
+          {
+            "ref": "${GH_REF}",
+            "after": "${GH_SHA}",
+            "repository": { "full_name": "${GH_REPO}", "name": "cdp-control" },
+            "pusher": { "name": "github" },
+            "head_commit": { "id": "${GH_SHA}", "message": "sync from GitHub" }
+          }
+          JSON
+          )
 
           HTTP_CODE=$(curl -sS -o /tmp/gitee_resp.txt -w '%{http_code}' -X POST \
             "https://gitee.com/api/v5/repos/gigabind/cdp-controller/pull?access_token=${GITEE_TOKEN}" \
             -H "Content-Type: application/json" \
             -H "X-Gitee-Event: Push Hook" \
-            -d "$PAYLOAD")
+            -d "${PAYLOAD}" || echo "000")
 
-          echo "HTTP status: $HTTP_CODE"
+          echo "HTTP status: ${HTTP_CODE}"
           echo "Response body:"
-          cat /tmp/gitee_resp.txt
+          cat /tmp/gitee_resp.txt || true
           echo ""
 
-          if [ "$HTTP_CODE" != "200" ] && [ "$HTTP_CODE" != "201" ]; then
-            echo "::error::Gitee sync trigger failed with status $HTTP_CODE"
-            exit 1
-          fi
+          case "${HTTP_CODE}" in
+            2*) echo "Gitee accepted the sync trigger." ;;
+            4*) echo "::error::Gitee rejected the request (status ${HTTP_CODE}). Check GITEE_TOKEN validity."; exit 1 ;;
+            *)  echo "::error::Unexpected status ${HTTP_CODE} from Gitee."; exit 1 ;;
+          esac
 
       - name: Verify sync
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
-          sleep 20
+          sleep 25
           REMOTE_SHA=$(git ls-remote "https://gitee.com/gigabind/cdp-controller.git" refs/heads/main | cut -f1)
-          echo "Gitee main branch SHA: $REMOTE_SHA"
-          echo "Expected SHA: ${{ github.sha }}"
-          if [ "$REMOTE_SHA" != "${{ github.sha }}" ]; then
-            echo "::warning::Gitee repo not yet at expected SHA"
+          echo "Gitee main SHA: ${REMOTE_SHA}"
+          echo "Expected SHA:   ${EXPECTED_SHA}"
+          if [ "${REMOTE_SHA}" = "${EXPECTED_SHA}" ]; then
+            echo "Sync verified: Gitee is up to date."
+          else
+            echo "::warning::Gitee SHA does not match expected yet; sync may still be in progress."
           fi
