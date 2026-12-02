@@ -10,10 +10,43 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
-      - name: Trigger Gitee import refresh
+      - name: Trigger Gitee import refresh via webhook payload
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GH_REF: ${{ github.ref }}
+          GH_SHA: ${{ github.sha }}
+          GH_PUSHER: ${{ github.actor }}
         run: |
-          RESPONSE=$(curl -sS -X POST \
-            "https://gitee.com/api/v5/repos/gigabind/cdp-controller/pull" \
+          PAYLOAD=$(jq -n \
+            --arg repo "$GH_REPO" \
+            --arg ref "$GH_REF" \
+            --arg after "$GH_SHA" \
+            --arg pusher "$GH_PUSHER" \
+            '{ref: $ref, after: $after, repository: {name: ($repo | split("/")[1]), full_name: $repo}, pusher: {name: $pusher}, head_commit: {id: $after, message: "sync from GitHub"}}')
+
+          HTTP_CODE=$(curl -sS -o /tmp/gitee_resp.txt -w '%{http_code}' -X POST \
+            "https://gitee.com/api/v5/repos/gigabind/cdp-controller/pull?access_token=${GITEE_TOKEN}" \
             -H "Content-Type: application/json" \
-            -d "{\"access_token\": \"${{ secrets.GITEE_TOKEN }}\"}")
-          echo "Gitee API response: $RESPONSE"
+            -H "X-Gitee-Event: Push Hook" \
+            -d "$PAYLOAD")
+
+          echo "HTTP status: $HTTP_CODE"
+          echo "Response body:"
+          cat /tmp/gitee_resp.txt
+          echo ""
+
+          if [ "$HTTP_CODE" != "200" ] && [ "$HTTP_CODE" != "201" ]; then
+            echo "::error::Gitee sync trigger failed with status $HTTP_CODE"
+            exit 1
+          fi
+
+      - name: Verify sync
+        run: |
+          sleep 20
+          REMOTE_SHA=$(git ls-remote "https://gitee.com/gigabind/cdp-controller.git" refs/heads/main | cut -f1)
+          echo "Gitee main branch SHA: $REMOTE_SHA"
+          echo "Expected SHA: ${{ github.sha }}"
+          if [ "$REMOTE_SHA" != "${{ github.sha }}" ]; then
+            echo "::warning::Gitee repo not yet at expected SHA"
+          fi
