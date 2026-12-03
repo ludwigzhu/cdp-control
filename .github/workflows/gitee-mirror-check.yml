@@ -3,11 +3,8 @@ name: Gitee Mirror Check (cdp-controller)
 # 本 workflow 不做任何 SSH 写入，Gitee #2 只能由 Gitee 官方「仓库镜像管理」(Pull 方向) 更新。
 # 用途：验证 GitHub -> Gitee 官方镜像链路是否真的可用，并输出可诊断的状态码。
 
+# [DISABLED] No longer runs on push; manual dispatch only.
 on:
-  push:
-    branches:
-      - main
-      - master
   workflow_dispatch:
 
 permissions:

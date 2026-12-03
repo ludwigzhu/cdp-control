@@ -1,10 +1,9 @@
 name: Sync to Gitee
 
+# [DISABLED] Auto push is turned off; the file is kept for manual runs only.
+# To re-enable: replace the line below with push: branches: [main, master].
 on:
-  push:
-    branches:
-      - main
-      - master
+  workflow_dispatch:
 
 jobs:
   sync:
