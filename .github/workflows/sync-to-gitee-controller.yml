@@ -1,0 +1,62 @@
+name: Sync to Gitee (cdp-controller)
+
+# [DISABLED] Superseded by the Gitee official mirror (Pull direction).
+# Kept as reference and for manual runs only - it no longer triggers on push.
+# To re-enable: replace the block below with push: branches: [main, master].
+on:
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger Gitee import refresh
+        env:
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GH_REF: ${{ github.ref }}
+          GH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          PAYLOAD=$(cat <<JSON
+          {
+            "ref": "${GH_REF}",
+            "after": "${GH_SHA}",
+            "repository": { "full_name": "${GH_REPO}", "name": "cdp-control" },
+            "pusher": { "name": "github" },
+            "head_commit": { "id": "${GH_SHA}", "message": "sync from GitHub" }
+          }
+          JSON
+          )
+
+          HTTP_CODE=$(curl -sS -o /tmp/gitee_resp.txt -w '%{http_code}' -X POST \
+            "https://gitee.com/api/v5/repos/gigabind/cdp-controller/pull?access_token=${GITEE_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -H "X-Gitee-Event: Push Hook" \
+            -d "${PAYLOAD}" || echo "000")
+
+          echo "HTTP status: ${HTTP_CODE}"
+          echo "Response body:"
+          cat /tmp/gitee_resp.txt || true
+          echo ""
+
+          case "${HTTP_CODE}" in
+            2*) echo "Gitee accepted the sync trigger." ;;
+            4*) echo "::error::Gitee rejected the request (status ${HTTP_CODE}). Check GITEE_TOKEN validity."; exit 1 ;;
+            *)  echo "::error::Unexpected status ${HTTP_CODE} from Gitee."; exit 1 ;;
+          esac
+
+      - name: Verify sync
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          sleep 25
+          REMOTE_SHA=$(git ls-remote "https://gitee.com/gigabind/cdp-controller.git" refs/heads/main | cut -f1)
+          echo "Gitee main SHA: ${REMOTE_SHA}"
+          echo "Expected SHA:   ${EXPECTED_SHA}"
+          if [ "${REMOTE_SHA}" = "${EXPECTED_SHA}" ]; then
+            echo "Sync verified: Gitee is up to date."
+          else
+            echo "::warning::Gitee SHA does not match expected yet; sync may still be in progress."
+          fi
