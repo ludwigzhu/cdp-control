@@ -93,6 +93,9 @@ jobs:
             echo "Response body:"
             cat /tmp/gitee_mirror_resp.txt || true
             echo ""
+            echo "note: Gitee 的自动镜像 webhook 实际走的是 web 路由 /<owner>/<repo>/sync_tasks/callback（该路由自带鉴权，"
+            echo "      手工无法直接模拟）；此处 API 仅为近似兜底。若返回 401/403/404，请改用人工兜底："
+            echo "      (a) GitHub 仓库 Webhooks 页对失败的那次投递点 Redeliver；或 (b) Gitee 镜像管理点『更新』。"
           fi
 
           echo "--- phase 3: poll again after the manual mirror trigger ---"
@@ -102,5 +105,7 @@ jobs:
           fi
 
           echo "::error::Gitee official mirror did NOT sync cdp-controller."
-          echo "::error::Check: (1) mirror PAT scope 'repo' + 'admin:repo_hook'; (2) Gitee mirror direction = Pull, source = ${GH_REPO}, target = gigabind/cdp-controller; (3) GitHub webhook: Active + 'Just the push event' + URL = https://gitee.com/api/v5/repos/gigabind/cdp-controller/remote_mirror/pull?access_token=<GiteePAT>; (4) 5-minute minimum interval between mirror updates."
+          echo "::error::Most likely cause: the GitHub push webhook delivery to https://gitee.com/gigabind/cdp-controller/sync_tasks/callback timed out (Client.Timeout exceeded) and Gitee's hook gives up after 1 attempt, so the push event never reached Gitee."
+          echo "::error::Fix by hand: (a) GitHub -> Webhooks -> click 'Redeliver' on the failed delivery; or (b) Gitee -> 仓库镜像管理 -> click '更新' on the Pull mirror."
+          echo "::error::Also check: mirror PAT scope 'repo' + 'admin:repo_hook'; mirror direction = Pull, source = ${GH_REPO}, target = gigabind/cdp-controller; 5-minute minimum interval between mirror updates."
           exit 1
