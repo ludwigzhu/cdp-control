@@ -1,0 +1,100 @@
+name: Gitee Mirror Check (cdp-controller)
+
+# 本 workflow 不做任何 SSH 写入，Gitee #2 只能由 Gitee 官方「仓库镜像管理」(Pull 方向) 更新。
+# 用途：验证 GitHub -> Gitee 官方镜像链路是否真的可用，并输出可诊断的状态码。
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up SSH (read-only probe)
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.GITEE_SSH_PRIVATE_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -t ed25519 gitee.com >> ~/.ssh/known_hosts
+
+      - name: Poll Gitee official mirror result
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+          GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          GH_REF: ${{ github.ref }}
+        run: |
+          set -uo pipefail
+
+          read_remote_sha() {
+            git ls-remote git@gitee.com:gigabind/cdp-controller.git refs/heads/main | cut -f1
+          }
+
+          poll() {
+            local timeout=$1
+            local waited=0
+            while [ "${waited}" -lt "${timeout}" ]; do
+              local sha
+              sha=$(read_remote_sha)
+              echo "[${waited}s] Gitee cdp-controller main = ${sha:-<empty>}"
+              if [ "${sha}" = "${EXPECTED_SHA}" ]; then
+                echo "MATCH"
+                return 0
+              fi
+              sleep 15
+              waited=$((waited + 15))
+            done
+            echo "NO_MATCH"
+            return 1
+          }
+
+          echo "Expected SHA (GitHub main): ${EXPECTED_SHA}"
+          echo "--- phase 1: wait for the GitHub push webhook -> Gitee official mirror ---"
+          if poll 180; then
+            echo "::notice::Gitee official mirror synced successfully (GitHub push event path)."
+            exit 0
+          fi
+
+          echo "--- phase 2: trigger the official mirror pull API directly ---"
+          if [ -z "${GITEE_TOKEN}" ]; then
+            echo "::warning::GITEE_TOKEN secret is empty; cannot call the mirror pull API."
+          else
+            PAYLOAD=$(cat <<JSON
+          {
+            "ref": "${GH_REF}",
+            "after": "${EXPECTED_SHA}",
+            "repository": { "full_name": "${GH_REPO}", "name": "cdp-control" },
+            "pusher": { "name": "github" },
+            "head_commit": { "id": "${EXPECTED_SHA}", "message": "sync from GitHub" }
+          }
+          JSON
+            )
+
+            HTTP_CODE=$(curl -sS -o /tmp/gitee_mirror_resp.txt -w '%{http_code}' -X POST \
+              "https://gitee.com/api/v5/repos/gigabind/cdp-controller/remote_mirror/pull?access_token=${GITEE_TOKEN}" \
+              -H "Content-Type: application/json" \
+              -H "X-Gitee-Event: Push Hook" \
+              -d "${PAYLOAD}" || echo "000")
+
+            echo "mirror pull API status: ${HTTP_CODE}"
+            echo "Response body:"
+            cat /tmp/gitee_mirror_resp.txt || true
+            echo ""
+          fi
+
+          echo "--- phase 3: poll again after the manual mirror trigger ---"
+          if poll 180; then
+            echo "::notice::Gitee official mirror synced after the manual trigger."
+            exit 0
+          fi
+
+          echo "::error::Gitee official mirror did NOT sync cdp-controller."
+          echo "::error::Check: (1) mirror PAT scope 'repo' + 'admin:repo_hook'; (2) Gitee mirror direction = Pull, source = ${GH_REPO}, target = gigabind/cdp-controller; (3) GitHub webhook: Active + 'Just the push event' + URL = https://gitee.com/api/v5/repos/gigabind/cdp-controller/remote_mirror/pull?access_token=<GiteePAT>; (4) 5-minute minimum interval between mirror updates."
+          exit 1
