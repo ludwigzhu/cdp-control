@@ -56,9 +56,15 @@ jobs:
           }
 
           echo "Expected SHA (GitHub main): ${EXPECTED_SHA}"
-          echo "--- phase 1: wait for the GitHub push webhook -> Gitee official mirror ---"
-          if poll 180; then
+          echo "--- phase 1: observe the GitHub push webhook -> Gitee official mirror ---"
+          if poll 120; then
             echo "::notice::Gitee official mirror synced successfully (GitHub push event path)."
+            exit 0
+          fi
+
+          # 仅手动触发时强制调用官方镜像拉取接口，避免与 Gitee 5 分钟最小间隔冲突
+          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ]; then
+            echo "::warning::Gitee official mirror has not synced yet (event=${GITHUB_EVENT_NAME}); skipping manual trigger."
             exit 0
           fi
 
